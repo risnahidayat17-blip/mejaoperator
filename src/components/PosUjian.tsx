@@ -63,8 +63,6 @@ import {
   CheckCircle,
   Clock,
   IdCard,
-  VolumeX,
-  AlertTriangle,
   School,
   Sparkles,
   Search,
@@ -72,7 +70,6 @@ import {
   ArrowLeftRight,
   Move,
   Sliders,
-  BellOff,
   LayoutGrid,
   Shuffle,
 } from 'lucide-react';
@@ -162,6 +159,7 @@ export const PosUjian: React.FC<PosUjianProps> = ({
     | 'denah_photo'
     | 'kartu_id'
     | 'rambu_selected'
+    | 'rambu_all'
   >(null);
   const [selectedRambuToPrint, setSelectedRambuToPrint] = useState<RambuUjianItem | null>(null);
   const [printRuang, setPrintRuang] = useState<string>('Ruang 01');
@@ -509,10 +507,10 @@ export const PosUjian: React.FC<PosUjianProps> = ({
     const subjudul = String(form.get('subjudul') || '').trim().toUpperCase();
     const pesanRaw = String(form.get('pesanPoin') || '').trim();
     const keteranganTambahan = String(form.get('keteranganTambahan') || '').trim();
-    const warnaTema = (form.get('warnaTema') as any) || 'merah';
-    const ikon = (form.get('ikon') as any) || 'VolumeX';
+    const warnaTema = editingRambu?.warnaTema || 'hitam';
+    const ikon = editingRambu?.ikon || 'FileText';
     const catatanKaki = String(form.get('catatanKaki') || '').trim();
-    const kategori = String(form.get('kategori') || 'Peringatan').trim();
+    const kategori = String(form.get('kategori') || 'Tata Tertib').trim();
 
     if (!judul || !subjudul) {
       onToast('Judul dan Subjudul rambu wajib diisi.', true);
@@ -642,77 +640,6 @@ export const PosUjian: React.FC<PosUjianProps> = ({
     if (inputNip) inputNip.value = g.nip || '-';
     if (inputJab) inputJab.value = g.jabatan || 'Guru';
     if (inputHp) inputHp.value = g.telp || '';
-  };
-
-  // Helper render ikon rambu
-  const renderRambuIcon = (ikon: string, className = 'w-6 h-6') => {
-    switch (ikon) {
-      case 'AlertTriangle':
-        return <AlertTriangle className={className} />;
-      case 'FileText':
-        return <FileText className={className} />;
-      case 'School':
-        return <School className={className} />;
-      case 'ShieldAlert':
-        return <ShieldAlert className={className} />;
-      case 'BellOff':
-        return <BellOff className={className} />;
-      case 'VolumeX':
-      default:
-        return <VolumeX className={className} />;
-    }
-  };
-
-  // Helper kelas warna tema rambu
-  const getRambuColorStyles = (warna: string) => {
-    switch (warna) {
-      case 'merah':
-        return {
-          border: 'border-red-600',
-          bgSoft: 'bg-red-50',
-          bgBorder: 'border-red-200',
-          textAccent: 'text-red-600',
-          badge: 'bg-red-600 text-white',
-          btn: 'bg-red-600 hover:bg-red-700 text-white',
-        };
-      case 'amber':
-        return {
-          border: 'border-amber-600',
-          bgSoft: 'bg-amber-50',
-          bgBorder: 'border-amber-200',
-          textAccent: 'text-amber-700',
-          badge: 'bg-amber-600 text-white',
-          btn: 'bg-amber-600 hover:bg-amber-700 text-white',
-        };
-      case 'biru':
-        return {
-          border: 'border-blue-600',
-          bgSoft: 'bg-blue-50',
-          bgBorder: 'border-blue-200',
-          textAccent: 'text-blue-700',
-          badge: 'bg-blue-600 text-white',
-          btn: 'bg-blue-600 hover:bg-blue-700 text-white',
-        };
-      case 'hitam':
-        return {
-          border: 'border-gray-900',
-          bgSoft: 'bg-gray-50',
-          bgBorder: 'border-gray-300',
-          textAccent: 'text-gray-900',
-          badge: 'bg-gray-900 text-white',
-          btn: 'bg-gray-900 hover:bg-black text-white',
-        };
-      case 'hijau':
-      default:
-        return {
-          border: 'border-[#0B6B58]',
-          bgSoft: 'bg-[#F4FAF8]',
-          bgBorder: 'border-[#B8D7CD]',
-          textAccent: 'text-[#0B6B58]',
-          badge: 'bg-[#0B6B58] text-white',
-          btn: 'bg-[#0B6B58] hover:bg-[#095747] text-white',
-        };
-    }
   };
 
   // Jumlah grid kolom CSS dinamis untuk Denah Meja di layar
@@ -875,7 +802,7 @@ export const PosUjian: React.FC<PosUjianProps> = ({
           { id: 'denahduduk', label: 'Denah Duduk Ujian', icon: CheckSquare },
           { id: 'denahphoto', label: 'Denah Photo Peserta', icon: Users },
           { id: 'kartu', label: 'Kartu Panitia & Pengawas', icon: IdCard },
-          { id: 'rambu', label: `Rambu-Rambu (${rambuList.length})`, icon: VolumeX },
+          { id: 'rambu', label: `Rambu-Rambu (${rambuList.length})`, icon: FileText },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -2194,7 +2121,7 @@ export const PosUjian: React.FC<PosUjianProps> = ({
         </div>
       )}
 
-      {/* TAB 9: RAMBU-RAMBU & TATA TERTIB UJIAN (BISA DIEDIT & DITAMBAH) */}
+      {/* TAB 9: RAMBU-RAMBU & TATA TERTIB UJIAN (FORMAT FORMAL TANPA GAMBAR) */}
       {activeTab === 'rambu' && (
         <div className="space-y-4">
           <div className="bg-white p-3.5 rounded-xl border border-[#D3DDD9] flex flex-wrap items-center justify-between gap-3 shadow-xs">
@@ -2205,7 +2132,7 @@ export const PosUjian: React.FC<PosUjianProps> = ({
                   type="search"
                   value={searchRambu}
                   onChange={(e) => setSearchRambu(e.target.value)}
-                  placeholder="Cari rambu peringatan, tata tertib, label..."
+                  placeholder="Cari rambu peringatan, tata tertib, label ruang..."
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#D3DDD9] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B6B58]"
                 />
               </div>
@@ -2224,7 +2151,20 @@ export const PosUjian: React.FC<PosUjianProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {filteredRambu.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRambuToPrint(null);
+                    setPrintDoc('rambu_all');
+                  }}
+                  className="px-3.5 py-1.5 text-xs font-semibold bg-white hover:bg-[#F4F8F6] text-[#13262A] border border-[#D3DDD9] rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-[#0B6B58]" />
+                  Cetak Semua Rambu ({filteredRambu.length})
+                </button>
+              )}
               {isOperator && (
                 <button
                   type="button"
@@ -2241,89 +2181,98 @@ export const PosUjian: React.FC<PosUjianProps> = ({
             </div>
           </div>
 
-          {/* Dynamic Rambu Grid Cards */}
+          {/* Formal Rambu Grid Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredRambu.map((r) => {
-              const styles = getRambuColorStyles(r.warnaTema);
-              return (
-                <div
-                  key={r.id}
-                  className={`bg-white p-5 rounded-2xl border-2 ${styles.border} shadow-xs space-y-4 flex flex-col justify-between`}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between pb-1">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${styles.badge} uppercase`}>
-                        {r.kategori || 'Rambu Ujian'}
-                      </span>
-                      {isOperator && (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingRambu(r);
-                              setIsModalRambuOpen(true);
-                            }}
-                            className="p-1 text-[#566A6E] hover:text-[#0B6B58] rounded cursor-pointer"
-                            title="Ubah Rambu"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRambu(r.id, r.judul)}
-                            className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
-                            title="Hapus Rambu"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
+            {filteredRambu.map((r) => (
+              <div
+                key={r.id}
+                className="bg-white p-4 rounded-xl border border-[#D3DDD9] shadow-xs space-y-3 flex flex-col justify-between"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded bg-[#F1F4F2] text-[#13262A] border border-[#D3DDD9] uppercase tracking-wide">
+                      {r.kategori || 'Pemberitahuan Resmi'}
+                    </span>
+                    {isOperator && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingRambu(r);
+                            setIsModalRambuOpen(true);
+                          }}
+                          className="p-1 text-[#566A6E] hover:text-[#0B6B58] rounded cursor-pointer"
+                          title="Ubah Rambu"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRambu(r.id, r.judul)}
+                          className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                          title="Hapus Rambu"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Formal Document Sheet Preview */}
+                  <div className="bg-white border-2 border-black p-4 font-serif text-black space-y-3">
+                    <div className="border-b-2 border-double border-black pb-2 text-center">
+                      <div className="text-[10px] font-bold uppercase tracking-widest text-gray-700">
+                        {config.namaSekolah?.toUpperCase() || 'SD NEGERI 2 CEMPAKA'}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-gray-600">
+                        {posConfig.namaUjian.toUpperCase()} &bull; TP {posConfig.tahunPelajaran}
+                      </div>
                     </div>
 
-                    <div className={`${styles.bgSoft} border ${styles.bgBorder} rounded-xl p-5 text-center space-y-2`}>
-                      <div className={`w-12 h-12 rounded-full ${styles.badge} flex items-center justify-center mx-auto shadow-sm`}>
-                        {renderRambuIcon(r.ikon, 'w-6 h-6')}
-                      </div>
-                      <div className={`text-lg md:text-xl font-black ${styles.textAccent} tracking-wider uppercase font-display pt-1`}>
+                    <div className="text-center space-y-1">
+                      <div className="text-base md:text-lg font-bold tracking-wide uppercase underline underline-offset-4">
                         {r.judul}
                       </div>
-                      <div className="text-xs font-bold text-gray-900 uppercase tracking-wide">
+                      <div className="text-xs font-bold uppercase tracking-wide text-gray-900">
                         {r.subjudul}
                       </div>
-                      {r.pesanPoin && r.pesanPoin.length > 0 && (
-                        <div className="pt-2 text-left max-w-sm mx-auto text-xs text-gray-700 space-y-1">
-                          {r.pesanPoin.map((p, pIdx) => (
-                            <div key={pIdx} className="flex items-start gap-1.5">
-                              <span className="font-bold text-gray-400">&bull;</span>
-                              <span className="leading-tight">{p}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {r.keteranganTambahan && (
-                        <p className="text-[11px] text-gray-500 italic pt-1">{r.keteranganTambahan}</p>
-                      )}
                     </div>
-                  </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-100">
-                    <span className="text-[10px] text-[#566A6E] truncate max-w-[200px]">
-                      {r.catatanKaki || 'Panitia Ujian Sekolah'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedRambuToPrint(r);
-                        setPrintDoc('rambu_selected');
-                      }}
-                      className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer ${styles.btn}`}
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Cetak Rambu Ini
-                    </button>
+                    {r.pesanPoin && r.pesanPoin.length > 0 && (
+                      <ol className="border-t border-b border-black py-2.5 space-y-1 text-xs text-black list-decimal pl-5 text-left">
+                        {r.pesanPoin.map((p, pIdx) => (
+                          <li key={pIdx} className="leading-snug">
+                            {p}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+
+                    {r.keteranganTambahan && (
+                      <p className="text-[11px] text-gray-800 italic leading-snug">
+                        Catatan: {r.keteranganTambahan}
+                      </p>
+                    )}
                   </div>
                 </div>
-              );
-            })}
+
+                <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+                  <span className="text-[10px] text-[#566A6E] truncate max-w-[240px]">
+                    {r.catatanKaki || `Panitia Pelaksana ${posConfig.namaUjian}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedRambuToPrint(r);
+                      setPrintDoc('rambu_selected');
+                    }}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-lg shadow-xs flex items-center gap-1.5 cursor-pointer bg-[#0B6B58] hover:bg-[#095747] text-white"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Cetak Formal (A4)
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -2500,15 +2449,15 @@ export const PosUjian: React.FC<PosUjianProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL: TAMBAH / UBAH RAMBU-RAMBU UJIAN */}
+      {/* MODAL: TAMBAH / UBAH RAMBU-RAMBU UJIAN (FORMAT FORMAL) */}
       {/* ========================================================================= */}
       {isModalRambuOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-xl border border-[#D3DDD9] max-w-lg w-full p-6 space-y-4 my-6">
             <div className="flex items-center justify-between pb-3 border-b border-[#D3DDD9]">
               <h3 className="text-base font-bold text-[#13262A] font-display flex items-center gap-2">
-                <VolumeX className="w-5 h-5 text-[#0B6B58]" />
-                {editingRambu ? `Ubah Rambu: ${editingRambu.judul}` : 'Tambah Rambu Ujian Baru'}
+                <FileText className="w-5 h-5 text-[#0B6B58]" />
+                {editingRambu ? `Ubah Rambu: ${editingRambu.judul}` : 'Tambah Rambu / Pengumuman Resmi'}
               </h3>
               <button
                 type="button"
@@ -2521,18 +2470,18 @@ export const PosUjian: React.FC<PosUjianProps> = ({
 
             <form onSubmit={handleSaveRambu} className="space-y-3.5 text-xs">
               <div>
-                <label className="block font-semibold text-[#566A6E] mb-1">Judul Utama Rambu *</label>
+                <label className="block font-semibold text-[#566A6E] mb-1">Judul Utama *</label>
                 <input
                   name="judul"
                   defaultValue={editingRambu?.judul || ''}
                   required
-                  placeholder="Contoh: HARAP TENANG ! atau BATAS SUCI AREA UJIAN"
-                  className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-bold text-[#0B6B58] uppercase"
+                  placeholder="Contoh: HARAP TENANG ! atau TATA TERTIB PESERTA UJIAN"
+                  className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-bold text-[#13262A] uppercase"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-[#566A6E] mb-1">Subjudul Rambu *</label>
+                <label className="block font-semibold text-[#566A6E] mb-1">Subjudul / Keterangan Resmi *</label>
                 <input
                   name="subjudul"
                   defaultValue={editingRambu?.subjudul || ''}
@@ -2542,68 +2491,35 @@ export const PosUjian: React.FC<PosUjianProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-[#566A6E] mb-1">Warna Tema Rambu</label>
-                  <select
-                    name="warnaTema"
-                    defaultValue={editingRambu?.warnaTema || 'merah'}
-                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-bold capitalize"
-                  >
-                    <option value="merah">Merah (Peringatan)</option>
-                    <option value="amber">Amber/Kuning (Steril)</option>
-                    <option value="hijau">Hijau (Resmi/Dinas)</option>
-                    <option value="biru">Biru (Informasi)</option>
-                    <option value="hitam">Hitam (Netral Ruang)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#566A6E] mb-1">Pilihan Ikon</label>
-                  <select
-                    name="ikon"
-                    defaultValue={editingRambu?.ikon || 'VolumeX'}
-                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-medium"
-                  >
-                    <option value="VolumeX">VolumeX (Harap Tenang)</option>
-                    <option value="AlertTriangle">AlertTriangle (Peringatan)</option>
-                    <option value="BellOff">BellOff (Dilarang HP)</option>
-                    <option value="FileText">FileText (Tata Tertib)</option>
-                    <option value="School">School (Pintu Ruang)</option>
-                    <option value="ShieldAlert">ShieldAlert (Pengawas)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-[#566A6E] mb-1">Kategori Rambu</label>
-                  <input
-                    name="kategori"
-                    defaultValue={editingRambu?.kategori || 'Peringatan'}
-                    placeholder="Peringatan, Zona Steril, dll."
-                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="block font-semibold text-[#566A6E] mb-1">
-                  Poin-Poin Pesan (Tulis 1 baris per butir pesan)
-                </label>
-                <textarea
-                  name="pesanPoin"
-                  defaultValue={editingRambu?.pesanPoin?.join('\n') || ''}
-                  rows={4}
-                  placeholder={`Contoh:\nDILARANG MEMBUAT KEGADUHAN\nDILARANG BERLALU LALANG DI SEKITAR RUANGAN\nMOHON NONAKTIFKAN NADA DERING HANDPHONE`}
-                  className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-mono text-xs"
+                <label className="block font-semibold text-[#566A6E] mb-1">Kategori Dokumen</label>
+                <input
+                  name="kategori"
+                  defaultValue={editingRambu?.kategori || 'Peringatan Utama'}
+                  placeholder="Contoh: Peringatan Utama, Zona Steril, Tata Tertib, Label Pintu"
+                  className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg"
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-[#566A6E] mb-1">Keterangan Tambahan / Penjelas</label>
+                <label className="block font-semibold text-[#566A6E] mb-1">
+                  Butir-Butir Ketentuan (Tulis 1 baris per butir, otomatis diberi nomor)
+                </label>
+                <textarea
+                  name="pesanPoin"
+                  defaultValue={editingRambu?.pesanPoin?.join('\n') || ''}
+                  rows={5}
+                  placeholder={`Contoh:\nDilarang membuat kegaduhan di sekitar ruang ujian.\nDilarang berlalu lalang di depan ruang ujian.\nMohon nonaktifkan nada dering telepon genggam.`}
+                  className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#566A6E] mb-1">Catatan Tambahan (Opsional)</label>
                 <input
                   name="keteranganTambahan"
                   defaultValue={editingRambu?.keteranganTambahan || ''}
-                  placeholder="Keterangan kecil di bawah poin-poin pesan..."
+                  placeholder="Catatan penjelas di bawah daftar ketentuan..."
                   className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg"
                 />
               </div>
@@ -2612,7 +2528,7 @@ export const PosUjian: React.FC<PosUjianProps> = ({
                 <label className="block font-semibold text-[#566A6E] mb-1">Catatan Kaki / Penyelenggara</label>
                 <input
                   name="catatanKaki"
-                  defaultValue={editingRambu?.catatanKaki || 'Panitia Pelaksana Ujian Sekolah - SD Negeri 2 Cempaka'}
+                  defaultValue={editingRambu?.catatanKaki || `Panitia Pelaksana Ujian Sekolah - ${config.namaSekolah || 'SD Negeri 2 Cempaka'}`}
                   className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg"
                 />
               </div>
@@ -4403,60 +4319,80 @@ export const PosUjian: React.FC<PosUjianProps> = ({
                 </div>
               )}
 
-              {/* CETAK RAMBU TERPILIH (DINAMIS SESUAI EDIT/TAMBAH RAMBU) */}
-              {printDoc === 'rambu_selected' && selectedRambuToPrint && (
-                <div
-                  className={`p-8 text-center border-8 ${
-                    getRambuColorStyles(selectedRambuToPrint.warnaTema).border
-                  } rounded-2xl space-y-6 my-4 font-sans`}
-                >
-                  <div className="text-lg font-bold uppercase tracking-widest text-black">
-                    {config.namaSekolah?.toUpperCase() || 'SD NEGERI 2 CEMPAKA'}
-                  </div>
-
+              {/* CETAK RAMBU RESMI FORMAT FORMAL (SATU ATAU SEMUA) */}
+              {((printDoc === 'rambu_selected' && selectedRambuToPrint) || printDoc === 'rambu_all') &&
+                (printDoc === 'rambu_all' ? filteredRambu : selectedRambuToPrint ? [selectedRambuToPrint] : []).map((rambuItem, rIdx, rArr) => (
                   <div
-                    className={`w-24 h-24 rounded-full ${
-                      getRambuColorStyles(selectedRambuToPrint.warnaTema).badge
-                    } flex items-center justify-center mx-auto my-4 shadow-sm`}
+                    key={rambuItem.id}
+                    style={rIdx < rArr.length - 1 ? { pageBreakAfter: 'always' } : undefined}
+                    className="font-serif text-black space-y-5"
                   >
-                    {renderRambuIcon(selectedRambuToPrint.ikon, 'w-14 h-14')}
-                  </div>
+                    <KopSuratHD config={config} />
 
-                  <div
-                    className={`text-4xl md:text-5xl font-black ${
-                      getRambuColorStyles(selectedRambuToPrint.warnaTema).textAccent
-                    } tracking-wider uppercase font-display leading-tight`}
-                  >
-                    {selectedRambuToPrint.judul}
-                  </div>
-
-                  <div className="text-2xl md:text-3xl font-black text-black uppercase tracking-wide">
-                    {selectedRambuToPrint.subjudul}
-                  </div>
-
-                  {selectedRambuToPrint.pesanPoin && selectedRambuToPrint.pesanPoin.length > 0 && (
-                    <div className="border-t-4 border-b-4 border-black py-5 max-w-xl mx-auto space-y-2 text-sm font-bold uppercase text-left">
-                      {selectedRambuToPrint.pesanPoin.map((p, idx) => (
-                        <div key={idx} className="flex items-start gap-2">
-                          <span className="font-black text-base">&bull;</span>
-                          <span className="leading-tight">{p}</span>
+                    <div className="border-2 border-black p-6 space-y-5">
+                      <div className="text-center border-b-2 border-double border-black pb-4 space-y-1.5">
+                        <div className="text-xs font-bold uppercase tracking-widest">
+                          {rambuItem.kategori ? `${rambuItem.kategori.toUpperCase()} — ` : ''}
+                          {posConfig.namaUjian.toUpperCase()}
                         </div>
-                      ))}
+                        <div className="text-xs font-semibold uppercase tracking-wide">
+                          TAHUN PELAJARAN {posConfig.tahunPelajaran}
+                        </div>
+                        <div className="text-2xl md:text-3xl font-bold uppercase tracking-wide underline underline-offset-4 pt-2">
+                          {rambuItem.judul}
+                        </div>
+                        <div className="text-sm md:text-base font-bold uppercase tracking-wide">
+                          {rambuItem.subjudul}
+                        </div>
+                      </div>
+
+                      {rambuItem.pesanPoin && rambuItem.pesanPoin.length > 0 && (
+                        <ol className="list-decimal pl-6 space-y-2.5 text-sm md:text-base leading-relaxed text-left">
+                          {rambuItem.pesanPoin.map((p, idx) => (
+                            <li key={idx} className="font-medium">
+                              {p}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+
+                      {rambuItem.keteranganTambahan && (
+                        <div className="border-t border-black pt-3 text-xs md:text-sm italic leading-relaxed text-left">
+                          <span className="font-bold not-italic">Catatan: </span>
+                          {rambuItem.keteranganTambahan}
+                        </div>
+                      )}
+
+                      <div className="border-t border-black pt-4 flex justify-between items-start text-xs text-left">
+                        <div className="w-60 text-center">
+                          <div>Mengetahui,</div>
+                          <div>Kepala Sekolah,</div>
+                          <div className="h-16" />
+                          <div className="font-bold underline">{config.kepsek}</div>
+                          <div>{config.nipKepsek ? `NIP. ${config.nipKepsek}` : ''}</div>
+                        </div>
+                        <div className="w-64 text-center">
+                          <div>
+                            {config.tempatLaporan || config.kabupaten || 'Cirebon'}, {posConfig.tglSkPanitia || ''}
+                          </div>
+                          <div>Ketua Panitia Pelaksana,</div>
+                          <div className="h-16" />
+                          <div className="font-bold underline">{posConfig.ketuaPanitia || '................................'}</div>
+                          {(() => {
+                            const ketuaNip =
+                              panitiaList.find((p) => /ketua/i.test(p.jabatanPanitia || ''))?.nip ||
+                              allGurus.find((g) => g.nama.toLowerCase() === (posConfig.ketuaPanitia || '').toLowerCase())?.nip;
+                            return ketuaNip && ketuaNip !== '-' ? <div>NIP. {ketuaNip}</div> : null;
+                          })()}
+                        </div>
+                      </div>
+
+                      <div className="text-center text-[11px] uppercase tracking-wide border-t border-dashed border-gray-400 pt-2">
+                        {rambuItem.catatanKaki || `Panitia Pelaksana ${posConfig.namaUjian} — ${config.namaSekolah || 'SD Negeri 2 Cempaka'}`}
+                      </div>
                     </div>
-                  )}
-
-                  {selectedRambuToPrint.keteranganTambahan && (
-                    <p className="text-xs text-gray-700 italic max-w-lg mx-auto">
-                      {selectedRambuToPrint.keteranganTambahan}
-                    </p>
-                  )}
-
-                  <div className="text-xs text-gray-600 pt-4 font-semibold uppercase">
-                    {selectedRambuToPrint.catatanKaki ||
-                      `Panitia Pelaksana Ujian Sekolah - TP ${posConfig.tahunPelajaran}`}
                   </div>
-                </div>
-              )}
+                ))}
             </div>
           </div>
         </div>
