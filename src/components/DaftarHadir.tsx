@@ -5,9 +5,10 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, ClipboardList } from 'lucide-react';
-import { Guru, SchoolConfig, Siswa } from '../types';
-import { getRombels, recordActivity } from '../lib/storage';
+import * as XLSX from 'xlsx';
+import { Printer, ClipboardList, FileSpreadsheet } from 'lucide-react';
+import { Guru, Rombel, SchoolConfig, Siswa } from '../types';
+import { getRombels, recordActivity, subscribeToCloudChanges, subscribeToStorage } from '../lib/storage';
 import { triggerGooglePrint } from '../lib/print';
 import { KopSuratHD } from './KopSuratHD';
 
@@ -65,12 +66,22 @@ const EKSKUL_PRESETS = [
 
 const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
+/** Normalisasi label rombel agar "1A", "1 a", "Rombel 1 A" seragam menjadi "1 A". */
+export function normalizeRombelLabel(raw: string): string {
+  const cleaned = String(raw || '')
+    .replace(/^rombel\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  return cleaned.replace(/^([1-6])\s*([A-Z]+)$/, '$1 $2');
+}
+
 /** Rombel siswa: kolom rombel, atau "Rombel 6 A" di catatan, atau tingkat kelas saja. */
 export function rombelOf(s: Siswa): string {
-  if (s.rombel && s.rombel.trim()) return s.rombel.trim().toUpperCase();
+  if (s.rombel && s.rombel.trim()) return normalizeRombelLabel(s.rombel);
   const m = (s.catatan || '').match(/rombel\s+(\d+\s*[A-Za-z]*)/i);
-  if (m) return m[1].replace(/\s+/g, ' ').trim().toUpperCase();
-  return String(s.kelas || '').trim();
+  if (m) return normalizeRombelLabel(m[1]);
+  return normalizeRombelLabel(s.kelas || '');
 }
 
 const tingkatOf = (s: Siswa) => String(s.kelas || '').trim() || rombelOf(s).charAt(0);
@@ -369,72 +380,116 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
   const [manualNip, setManualNip] = useState('');
   const [tempatTanggal, setTempatTanggal] = useState(`${config.tempatLaporan || config.desa || ''}${config.tempatLaporan || config.desa ? ', ' : ''}${todayId()}`);
 
+  const [rombels, setRombels] = useState<Rombel[]>(() => getRombels());
+
+  useEffect(() => {
+    const syncRombels = () => setRombels(getRombels());
+    const u1 = subscribeToStorage(syncRombels);
+    const u2 = subscribeToCloudChanges(syncRombels);
+    return () => {
+      u1();
+      u2();
+    };
+  }, []);
+
   const aktif = useMemo(() => siswa.filter((s) => s.status === 'Aktif'), [siswa]);
-  const rombels = useMemo(() => getRombels(), []);
+
+  const rombelCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    aktif.forEach((s) => {
+      const r = rombelOf(s);
+      if (r) map.set(r, (map.get(r) || 0) + 1);
+    });
+    return map;
+  }, [aktif]);
 
   const rombelNames = useMemo(() => {
     const set = new Set<string>(aktif.map(rombelOf).filter(Boolean));
+    rombels.forEach((r) => {
+      const norm = normalizeRombelLabel(r.nama);
+      if (norm) set.add(norm);
+    });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
-  }, [aktif]);
+  }, [aktif, rombels]);
+
+  const activeRombelNames = useMemo(
+    () => rombelNames.filter((r) => (rombelCounts.get(r) || 0) > 0),
+    [rombelNames, rombelCounts]
+  );
+
   const tingkatNames = useMemo(
     () => Array.from(new Set(aktif.map(tingkatOf).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'id', { numeric: true })),
     [aktif]
   );
 
   useEffect(() => {
-    if (!scope) setScope(rombelNames[0] ? `R:${rombelNames[0]}` : tingkatNames[0] ? `T:${tingkatNames[0]}` : '');
-  }, [rombelNames, tingkatNames, scope]);
+    if (!scope) setScope(activeRombelNames[0] ? `R:${activeRombelNames[0]}` : rombelNames[0] ? `R:${rombelNames[0]}` : tingkatNames[0] ? `T:${tingkatNames[0]}` : '');
+  }, [activeRombelNames, rombelNames, tingkatNames, scope]);
 
   // jenis -> bawaan kolom, filter agama & reset scope ekskul jika berpindah ke kelas/pjok/pai
   useEffect(() => {
     setAgamaFilter(jenis === 'pai' ? 'islam' : 'semua');
     if (jenis !== 'ekskul' && (scope === 'ALL' || scope.startsWith('G:'))) {
-      setScope(rombelNames[0] ? `R:${rombelNames[0]}` : tingkatNames[0] ? `T:${tingkatNames[0]}` : '');
+      setScope(activeRombelNames[0] ? `R:${activeRombelNames[0]}` : rombelNames[0] ? `R:${rombelNames[0]}` : tingkatNames[0] ? `T:${tingkatNames[0]}` : '');
     }
     if (jenis !== 'ekskul') {
       setPilihPesertaManual(false);
     }
-  }, [jenis, scope, rombelNames, tingkatNames]);
+  }, [jenis, scope, activeRombelNames, rombelNames, tingkatNames]);
 
   const ekskulNama = ekskulPreset === '__custom__' ? ekskulCustom : ekskulPreset;
+  const isPerRombelBatch = scope === 'PER_ROMBEL';
   const scopeKind = scope.slice(0, 1);
   const scopeVal = scope.slice(2);
   const scopeLabel =
-    scope === 'ALL'
-      ? 'Semua Siswa (Kelas 1–6)'
-      : scope === 'G:1-3'
-        ? 'Kelas 1–3 (Siaga / Kelas Rendah)'
-        : scope === 'G:4-6'
-          ? 'Kelas 4–6 (Penggalang / Kelas Tinggi)'
-          : scopeKind === 'T'
-            ? `${scopeVal} (semua rombel)`
-            : scopeVal;
+    scope === 'PER_ROMBEL'
+      ? `Semua Rombel (${activeRombelNames.length} Rombel)`
+      : scope === 'ALL'
+        ? 'Semua Siswa (Kelas 1–6)'
+        : scope === 'G:1-3'
+          ? 'Kelas 1–3 (Siaga / Kelas Rendah)'
+          : scope === 'G:4-6'
+            ? 'Kelas 4–6 (Penggalang / Kelas Tinggi)'
+            : scopeKind === 'T'
+              ? `${scopeVal} (semua rombel)`
+              : scopeVal;
 
   const guruOpts = useMemo(
     () => guru.filter((g) => g.status === 'Aktif' && g.jenisGtk !== 'Tendik').sort((a, b) => a.nama.localeCompare(b.nama, 'id')),
     [guru]
   );
 
+  const findWaliKelasByRombel = (rombelLabel: string): { id: string; nama: string; nip: string } => {
+    const target = normalizeRombelLabel(rombelLabel);
+    const rb = rombels.find((r) => normalizeRombelLabel(r.nama) === target);
+    if (!rb) return { id: '', nama: '', nip: '' };
+    const wali =
+      (rb.waliKelasId ? guruOpts.find((g) => g.id === rb.waliKelasId) : undefined) ||
+      (rb.waliKelasNama ? guruOpts.find((g) => g.nama.toLowerCase() === rb.waliKelasNama!.toLowerCase()) : undefined);
+    if (wali) return { id: wali.id, nama: wali.nama, nip: wali.nip || '' };
+    return { id: '', nama: rb.waliKelasNama || '', nip: '' };
+  };
+
   // pilih guru otomatis: wali kelas rombel / guru yang jabatan-mengampunya cocok
   useEffect(() => {
     let id = '';
     if (jenis === 'kelas') {
-      const rb = rombels.find((r) => r.nama.toUpperCase() === scopeVal.toUpperCase());
-      if (rb?.waliKelasId && guruOpts.some((g) => g.id === rb.waliKelasId)) id = rb.waliKelasId;
-      else if (rb?.waliKelasNama) id = guruOpts.find((g) => g.nama === rb.waliKelasNama)?.id || '';
+      if (scopeKind === 'R') {
+        id = findWaliKelasByRombel(scopeVal).id;
+      }
     } else {
       const re = JENIS[jenis].re;
       id = guruOpts.find((g) => re.test(`${g.mengampu || ''} ${g.jabatan || ''}`))?.id || '';
     }
     setGuruId(id);
-  }, [jenis, scopeVal, rombels, guruOpts]);
+  }, [jenis, scopeKind, scopeVal, rombels, guruOpts]);
 
   const gSel = guruOpts.find((g) => g.id === guruId);
   const guruNama = gSel ? gSel.nama : manualNama;
   const guruNip = gSel ? gSel.nip || '' : manualNip;
 
   const matchesScope = (s: Siswa) => {
-    if (scope === 'ALL') return true;
+    if (scope === 'PER_ROMBEL' || scope === 'ALL') return true;
     if (scope === 'G:1-3') return ['1', '2', '3'].includes(tingkatOf(s));
     if (scope === 'G:4-6') return ['4', '5', '6'].includes(tingkatOf(s));
     return scopeKind === 'T' ? tingkatOf(s) === scopeVal : rombelOf(s) === scopeVal;
@@ -467,20 +522,75 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
   };
 
   const [yy, mm] = ym.split('-').map(num);
-  const sheetProps: SheetProps = {
+  const resolvedYear = yy || now.getFullYear();
+  const resolvedMonth = Math.max(0, (mm || 1) - 1);
+  const resolvedPertemuan = Math.min(6, Math.max(3, pertemuan));
+
+  const renderGroups = useMemo(() => {
+    if (!isPerRombelBatch) {
+      const singleWaliNama =
+        jenis === 'kelas' && scopeKind === 'R' && !gSel && !manualNama
+          ? findWaliKelasByRombel(scopeVal).nama
+          : guruNama;
+      const singleWaliNip =
+        jenis === 'kelas' && scopeKind === 'R' && !gSel && !manualNama
+          ? findWaliKelasByRombel(scopeVal).nip
+          : guruNip;
+      return filtered.length
+        ? [
+            {
+              key: scope || 'SINGLE',
+              label: scopeLabel,
+              rows: filtered,
+              guruNama: singleWaliNama,
+              guruNip: singleWaliNip,
+            },
+          ]
+        : [];
+    }
+
+    const byRombel = new Map<string, Siswa[]>();
+    filtered.forEach((s) => {
+      const r = rombelOf(s) || 'TANPA ROMBEL';
+      const arr = byRombel.get(r) || [];
+      arr.push(s);
+      byRombel.set(r, arr);
+    });
+
+    return Array.from(byRombel.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'id', { numeric: true }))
+      .map(([rName, rows]) => {
+        const sortedRows = [...rows].sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+        if (jenis === 'kelas') {
+          const wali = findWaliKelasByRombel(rName);
+          return {
+            key: `RB_${rName}`,
+            label: rName,
+            rows: sortedRows,
+            guruNama: wali.nama,
+            guruNip: wali.nip,
+          };
+        }
+        return {
+          key: `RB_${rName}`,
+          label: rName,
+          rows: sortedRows,
+          guruNama,
+          guruNip,
+        };
+      });
+  }, [isPerRombelBatch, filtered, scope, scopeKind, scopeVal, scopeLabel, jenis, gSel, manualNama, guruNama, guruNip, rombels, guruOpts]);
+
+  const baseSheetProps = {
     config,
     jenis,
-    rows: filtered,
-    year: yy || now.getFullYear(),
-    month: Math.max(0, (mm || 1) - 1),
+    year: resolvedYear,
+    month: resolvedMonth,
     hariLibur,
     semester,
-    pertemuan: Math.min(6, Math.max(3, pertemuan)),
-    scopeLabel,
+    pertemuan: resolvedPertemuan,
     ekskulNama,
     jadwalEkskul,
-    guruNama,
-    guruNip,
     tempatTanggal,
     pakaiKop,
   };
@@ -500,15 +610,201 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
       setInnerH(inner.offsetHeight);
     };
     update();
-    if (typeof ResizeObserver === 'undefined') return;
+    const raf = requestAnimationFrame(update);
+    if (typeof ResizeObserver === 'undefined') return () => cancelAnimationFrame(raf);
     const ro = new ResizeObserver(update);
     ro.observe(wrap);
     ro.observe(inner);
-    return () => ro.disconnect();
-  }, [filtered.length, jenis, semester, pertemuan, pakaiKop]);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [renderGroups, jenis, semester, pertemuan, pakaiKop, ym, hariLibur]);
+
+  const makeSafeSheetName = (raw: string, used: Set<string>) => {
+    const cleaned = raw.replace(/[\\/?*[\]:]/g, '').trim() || 'DaftarHadir';
+    let candidate = cleaned.slice(0, 31);
+    let i = 2;
+    while (used.has(candidate.toLowerCase())) {
+      const suffix = `_${i}`;
+      candidate = `${cleaned.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
+      i++;
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
+  };
+
+  const handleExportExcel = () => {
+    if (!renderGroups.length) {
+      onToast('Tidak ada siswa aktif pada pilihan ini untuk diekspor.', true);
+      return;
+    }
+
+    const wb = XLSX.utils.book_new();
+    const usedSheets = new Set<string>();
+    const meta = JENIS[jenis];
+    const sem = jenis !== 'kelas';
+    const months = SEM_MONTHS[semester];
+    const days = new Date(resolvedYear, resolvedMonth + 1, 0).getDate();
+    const sheetTitle =
+      jenis === 'ekskul' && ekskulNama.trim()
+        ? `DAFTAR HADIR SISWA — EKSTRAKURIKULER ${ekskulNama.trim().toUpperCase()}`
+        : meta.judul;
+
+    if (renderGroups.length > 1) {
+      const rekapAoa: (string | number)[][] = [
+        [`REKAPITULASI DAFTAR HADIR SISWA PER ROMBEL — ${(config.namaSekolah || '').toUpperCase()}`],
+        [sem ? `Jenis: ${meta.label} | Semester ${semester} (${semester === 1 ? 'Ganjil' : 'Genap'}) | Tahun Ajaran ${config.tahunAjaran}` : `Jenis: ${meta.label} | Bulan: ${BULAN[resolvedMonth]} ${resolvedYear} | Tahun Ajaran ${config.tahunAjaran}`],
+        [],
+        ['No', 'Rombel', jenis === 'kelas' ? 'Wali Kelas' : meta.ttd, 'NIP', 'Laki-laki', 'Perempuan', 'Total Siswa'],
+      ];
+      let sumL = 0;
+      let sumP = 0;
+      renderGroups.forEach((grp, idx) => {
+        const cL = grp.rows.filter((s) => s.jk === 'L').length;
+        const cP = grp.rows.filter((s) => s.jk === 'P').length;
+        sumL += cL;
+        sumP += cP;
+        rekapAoa.push([idx + 1, `Rombel ${grp.label}`, grp.guruNama || '-', grp.guruNip || '-', cL, cP, grp.rows.length]);
+      });
+      rekapAoa.push(['', 'TOTAL SELURUH ROMBEL', '', '', sumL, sumP, sumL + sumP]);
+      const wsRekap = XLSX.utils.aoa_to_sheet(rekapAoa);
+      wsRekap['!cols'] = [{ wch: 5 }, { wch: 16 }, { wch: 30 }, { wch: 22 }, { wch: 11 }, { wch: 11 }, { wch: 13 }];
+      usedSheets.add('rekap per rombel');
+      XLSX.utils.book_append_sheet(wb, wsRekap, 'Rekap Per Rombel');
+    }
+
+    renderGroups.forEach((grp) => {
+      const cL = grp.rows.filter((s) => s.jk === 'L').length;
+      const cP = grp.rows.filter((s) => s.jk === 'P').length;
+      const colCount = sem ? months.length * resolvedPertemuan : days;
+      const ttdRoleLabel =
+        jenis === 'ekskul' && ekskulNama.trim()
+          ? `Pembina ${ekskulNama.trim()}`
+          : `${meta.ttd}${jenis === 'kelas' ? ` ${grp.label}` : ''}`;
+
+      const aoa: (string | number)[][] = [
+        [sheetTitle],
+        [`${config.namaSekolah || ''} (NPSN: ${config.npsn || '-'})`],
+        [
+          `${jenis === 'ekskul' ? 'Kelompok / Kelas' : 'Kelas / Rombel'}: ${grp.label}`,
+          '',
+          '',
+          `${ttdRoleLabel}: ${grp.guruNama || '-'}${grp.guruNip ? ` (NIP. ${grp.guruNip})` : ''}`,
+        ],
+        [
+          sem
+            ? `Semester ${semester} (${semester === 1 ? 'Ganjil' : 'Genap'}) | Tahun Ajaran ${config.tahunAjaran}`
+            : `Bulan: ${BULAN[resolvedMonth]} ${resolvedYear} | Tahun Ajaran ${config.tahunAjaran} (Semester ${config.semester})`,
+          '',
+          '',
+          `Jumlah Siswa: ${grp.rows.length} (L: ${cL}, P: ${cP})`,
+        ],
+        [],
+      ];
+
+      const headerTop: string[] = ['No', 'NIS', 'NISN', 'Nama Siswa', 'L/P'];
+      const headerSub: (string | number)[] = ['', '', '', '', ''];
+      const merges: XLSX.Range[] = [
+        { s: { r: 5, c: 0 }, e: { r: 6, c: 0 } },
+        { s: { r: 5, c: 1 }, e: { r: 6, c: 1 } },
+        { s: { r: 5, c: 2 }, e: { r: 6, c: 2 } },
+        { s: { r: 5, c: 3 }, e: { r: 6, c: 3 } },
+        { s: { r: 5, c: 4 }, e: { r: 6, c: 4 } },
+      ];
+
+      if (sem) {
+        let colCursor = 5;
+        months.forEach((mIdx) => {
+          headerTop.push(BULAN[mIdx], ...Array(resolvedPertemuan - 1).fill(''));
+          for (let p = 1; p <= resolvedPertemuan; p++) headerSub.push(p);
+          if (resolvedPertemuan > 1) {
+            merges.push({ s: { r: 5, c: colCursor }, e: { r: 5, c: colCursor + resolvedPertemuan - 1 } });
+          }
+          colCursor += resolvedPertemuan;
+        });
+      } else {
+        headerTop.push(`Tanggal — ${BULAN[resolvedMonth]} ${resolvedYear}`, ...Array(Math.max(0, days - 1)).fill(''));
+        for (let d = 1; d <= days; d++) headerSub.push(d);
+        if (days > 1) {
+          merges.push({ s: { r: 5, c: 5 }, e: { r: 5, c: 5 + days - 1 } });
+        }
+      }
+
+      const jumlahStartCol = 5 + colCount;
+      headerTop.push('Jumlah', '', '');
+      headerSub.push('S', 'I', 'A');
+      merges.push({ s: { r: 5, c: jumlahStartCol }, e: { r: 5, c: jumlahStartCol + 2 } });
+
+      aoa.push(headerTop, headerSub);
+
+      grp.rows.forEach((s, idx) => {
+        aoa.push([
+          idx + 1,
+          s.nis || '-',
+          s.nisn || '-',
+          s.nama,
+          s.jk,
+          ...Array(colCount).fill(''),
+          '',
+          '',
+          '',
+        ]);
+      });
+
+      aoa.push([]);
+      aoa.push([
+        `Keterangan: H = Hadir, S = Sakit, I = Izin, A = Alpa.${sem ? ` Angka 1–${resolvedPertemuan} = pertemuan mingguan per bulan.` : ''}`,
+      ]);
+      aoa.push([]);
+      const sigCol = Math.max(6, Math.min(jumlahStartCol - 3, 20));
+      const padSig = Array(Math.max(0, sigCol - 1)).fill('');
+      aoa.push(['Mengetahui,', ...padSig, tempatTanggal]);
+      aoa.push(['Kepala Sekolah', ...padSig, ttdRoleLabel]);
+      aoa.push([]);
+      aoa.push([]);
+      aoa.push([config.kepsek || '-', ...padSig, grp.guruNama || '................................']);
+      aoa.push([config.nipKepsek ? `NIP. ${config.nipKepsek}` : '', ...padSig, grp.guruNip ? `NIP. ${grp.guruNip}` : '']);
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!merges'] = merges;
+      ws['!cols'] = [
+        { wch: 5 },
+        { wch: 12 },
+        { wch: 13 },
+        { wch: 32 },
+        { wch: 5 },
+        ...Array(colCount).fill({ wch: sem ? 4.2 : 3.6 }),
+        { wch: 4.5 },
+        { wch: 4.5 },
+        { wch: 4.5 },
+      ];
+
+      const sheetLabel = renderGroups.length > 1 ? `Rombel ${grp.label}` : `Rombel ${grp.label}`;
+      XLSX.utils.book_append_sheet(wb, ws, makeSafeSheetName(sheetLabel, usedSheets));
+    });
+
+    const jenisSlug = jenis === 'ekskul' ? `Ekskul_${(ekskulNama || 'Umum').replace(/\s+/g, '_')}` : JENIS[jenis].label.replace(/\s+/g, '_');
+    const periodSlug = sem ? `Sem${semester}` : ym;
+    const scopeSlug = isPerRombelBatch ? 'Semua_Rombel' : `Rombel_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '_')}`;
+    const fileName = `Daftar_Hadir_${jenisSlug}_${scopeSlug}_${periodSlug}.xlsx`;
+
+    XLSX.writeFile(wb, fileName);
+    recordActivity(
+      'Daftar Hadir',
+      `Export Excel ${JENIS[jenis].label} - ${scopeLabel} (${sem ? `Semester ${semester}` : `Periode ${ym}`})`,
+      false,
+      'create'
+    );
+    onToast(
+      isPerRombelBatch
+        ? `Daftar hadir ${renderGroups.length} rombel berhasil diekspor ke Excel (${fileName}).`
+        : `Daftar hadir ${scopeLabel} berhasil diekspor ke Excel (${fileName}).`
+    );
+  };
 
   const handlePrint = () => {
-    if (!filtered.length) {
+    if (!renderGroups.length) {
       onToast('Tidak ada siswa pada pilihan ini.', true);
       return;
     }
@@ -543,16 +839,25 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
             <ClipboardList className="w-5 h-5 text-[#0B6B58]" /> Daftar Hadir Siswa
           </h2>
           <p className="text-xs text-[#566A6E] mt-0.5">
-            Cetak daftar hadir per kelas &amp; mingguan semester untuk Guru Kelas, Guru PJOK, Guru PAI, dan Ekstrakurikuler (A4 mendatar).
+            Cetak &amp; ekspor daftar hadir siswa per rombel (1 A, 1 B, 2 A, dst.) atau mingguan semester untuk Guru Kelas, PJOK, PAI, dan Ekstrakurikuler (A4 mendatar).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handlePrint}
-          className="px-4 py-2 rounded-xl bg-[#0B6B58] hover:bg-[#095746] text-white text-sm font-bold flex items-center gap-2 cursor-pointer"
-        >
-          <Printer className="w-4 h-4" /> Cetak / Simpan PDF
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F4F8F6] text-[#0B6B58] border border-[#0B6B58]/40 text-sm font-bold flex items-center gap-2 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" /> Export Excel
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="px-4 py-2 rounded-xl bg-[#0B6B58] hover:bg-[#095746] text-white text-sm font-bold flex items-center gap-2 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" /> {isPerRombelBatch ? `Cetak Semua Rombel (${renderGroups.length})` : 'Cetak / Simpan PDF'}
+          </button>
+        </div>
       </div>
 
       <div className="bg-white border border-[#D3DDD9] rounded-xl p-4 space-y-4">
@@ -570,6 +875,54 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
             </button>
           ))}
         </div>
+
+        {/* Pilihan Cepat Rombel Kelas 1 A, 1 B, 2 A, dst */}
+        {rombelNames.length > 0 && (
+          <div className="border border-[#D3DDD9] rounded-xl p-3 bg-[#F8FAF9] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#13262A] uppercase tracking-wider">
+                Pilih Cepat Rombel Kelas (1 A, 1 B, dst.)
+              </span>
+              <span className="text-[11px] text-[#566A6E]">
+                Total {activeRombelNames.length} rombel aktif &middot; {aktif.length} siswa
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setScope('PER_ROMBEL')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  scope === 'PER_ROMBEL'
+                    ? 'bg-[#0B6B58] text-white border-[#0B6B58]'
+                    : 'bg-white text-[#0B6B58] border-[#0B6B58]/40 hover:bg-[#E6F2EE]'
+                }`}
+              >
+                Semua Rombel ({activeRombelNames.length} Rombel)
+              </button>
+              {rombelNames.map((r) => {
+                const count = rombelCounts.get(r) || 0;
+                const val = `R:${r}`;
+                const active = scope === val;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setScope(val)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                      active
+                        ? 'bg-[#0B6B58] text-white border-[#0B6B58]'
+                        : count > 0
+                          ? 'bg-white text-[#13262A] border-[#D3DDD9] hover:bg-[#E6F2EE] hover:border-[#0B6B58]/50'
+                          : 'bg-gray-50 text-gray-400 border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    {r} <span className={`font-normal ${active ? 'text-white/85' : 'text-[#566A6E]'}`}>({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {jenis === 'ekskul' && (
@@ -611,6 +964,9 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
           <div>
             <label className={lbl}>{jenis === 'ekskul' ? 'Kelompok / Kelas Peserta' : 'Kelas / Rombel'}</label>
             <select className={sel} value={scope} onChange={(e) => setScope(e.target.value)}>
+              <optgroup label="Cetak / Ekspor Sekaligus">
+                <option value="PER_ROMBEL">Semua Rombel (Terpisah Per Rombel: 1 A, 1 B, ...)</option>
+              </optgroup>
               {jenis === 'ekskul' && (
                 <optgroup label="Gabungan Ekstrakurikuler">
                   <option value="ALL">Semua Siswa Aktif (Kelas 1–6)</option>
@@ -621,7 +977,7 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
               <optgroup label="Per rombel">
                 {rombelNames.map((r) => (
                   <option key={r} value={`R:${r}`}>
-                    Rombel {r}
+                    Rombel {r} ({rombelCounts.get(r) || 0} siswa)
                   </option>
                 ))}
               </optgroup>
@@ -664,30 +1020,35 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
             </>
           )}
 
-          <div>
-            <label className={lbl}>{jenis === 'ekskul' ? 'Nama Pembina / Pelatih' : 'Nama guru'}</label>
-            <select className={sel} value={guruId} onChange={(e) => setGuruId(e.target.value)}>
-              <option value="">— Ketik manual —</option>
-              {guruOpts.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.nama}
-                  {g.jabatan ? ` (${g.jabatan})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          {!gSel && (
+          {!(isPerRombelBatch && jenis === 'kelas') && (
             <>
               <div>
-                <label className={lbl}>{jenis === 'ekskul' ? 'Nama Pembina / Pelatih (manual)' : 'Nama guru (manual)'}</label>
-                <input className={sel} value={manualNama} onChange={(e) => setManualNama(e.target.value)} placeholder="Nama lengkap + gelar" />
+                <label className={lbl}>{jenis === 'ekskul' ? 'Nama Pembina / Pelatih' : 'Nama guru'}</label>
+                <select className={sel} value={guruId} onChange={(e) => setGuruId(e.target.value)}>
+                  <option value="">— Ketik manual —</option>
+                  {guruOpts.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.nama}
+                      {g.jabatan ? ` (${g.jabatan})` : ''}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div>
-                <label className={lbl}>NIP (opsional)</label>
-                <input className={sel} value={manualNip} onChange={(e) => setManualNip(e.target.value)} />
-              </div>
+              {!gSel && (
+                <>
+                  <div>
+                    <label className={lbl}>{jenis === 'ekskul' ? 'Nama Pembina / Pelatih (manual)' : 'Nama guru (manual)'}</label>
+                    <input className={sel} value={manualNama} onChange={(e) => setManualNama(e.target.value)} placeholder="Nama lengkap + gelar" />
+                  </div>
+                  <div>
+                    <label className={lbl}>NIP (opsional)</label>
+                    <input className={sel} value={manualNip} onChange={(e) => setManualNip(e.target.value)} />
+                  </div>
+                </>
+              )}
             </>
           )}
+
           {jenis === 'pai' && (
             <div>
               <label className={lbl}>Siswa yang dicantumkan</label>
@@ -778,19 +1139,37 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
         )}
 
         <div className="text-xs text-[#566A6E]">
-          {filtered.length} siswa aktif akan dicetak
+          {isPerRombelBatch ? (
+            <>
+              <strong className="text-[#13262A]">{renderGroups.length} rombel</strong> ({filtered.length} siswa aktif) akan dicetak dan diekspor terpisah per rombel.
+              {jenis === 'kelas' && ' Wali kelas diambil otomatis dari data masing-masing rombel (Menu Data Siswa → Rombongan Belajar).'}
+            </>
+          ) : (
+            <>
+              <strong className="text-[#13262A]">{filtered.length} siswa aktif</strong> (Rombel/Kelas: {scopeLabel}) akan dicetak
+            </>
+          )}
           {excluded > 0 && ` (${excluded} siswa non-Islam tidak dicantumkan)`}.
           {jenis !== 'kelas' && !gSel && ' Pembina/guru belum terpilih otomatis — pilih dari daftar atau ketik manual.'}
         </div>
       </div>
 
       <div ref={wrapRef} className="dh-preview bg-neutral-200 rounded-xl p-2 overflow-hidden">
-        {filtered.length === 0 ? (
+        {renderGroups.length === 0 ? (
           <div className="py-16 text-center text-sm text-[#566A6E]">Tidak ada siswa aktif pada pilihan ini.</div>
         ) : (
           <div style={{ height: innerH * scale }}>
             <div ref={innerRef} style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: PAGE_PX }}>
-              <DaftarHadirPages {...sheetProps} />
+              {renderGroups.map((grp) => (
+                <DaftarHadirPages
+                  key={grp.key}
+                  {...baseSheetProps}
+                  rows={grp.rows}
+                  scopeLabel={grp.label}
+                  guruNama={grp.guruNama}
+                  guruNip={grp.guruNip}
+                />
+              ))}
             </div>
           </div>
         )}
@@ -798,7 +1177,16 @@ export const DaftarHadir: React.FC<Props> = ({ config, siswa, guru, onToast }) =
 
       {createPortal(
         <div id="dh-print-root">
-          <DaftarHadirPages {...sheetProps} />
+          {renderGroups.map((grp) => (
+            <DaftarHadirPages
+              key={grp.key}
+              {...baseSheetProps}
+              rows={grp.rows}
+              scopeLabel={grp.label}
+              guruNama={grp.guruNama}
+              guruNip={grp.guruNip}
+            />
+          ))}
         </div>,
         document.body
       )}
