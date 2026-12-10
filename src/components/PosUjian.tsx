@@ -4363,31 +4363,7 @@ export const PosUjian: React.FC<PosUjianProps> = ({
                         </div>
                       )}
 
-                      <div className="border-t border-black pt-4 flex justify-between items-start text-xs text-left">
-                        <div className="w-60 text-center">
-                          <div>Mengetahui,</div>
-                          <div>Kepala Sekolah,</div>
-                          <div className="h-16" />
-                          <div className="font-bold underline">{config.kepsek}</div>
-                          <div>{config.nipKepsek ? `NIP. ${config.nipKepsek}` : ''}</div>
-                        </div>
-                        <div className="w-64 text-center">
-                          <div>
-                            {config.tempatLaporan || config.kabupaten || 'Cirebon'}, {posConfig.tglSkPanitia || ''}
-                          </div>
-                          <div>Ketua Panitia Pelaksana,</div>
-                          <div className="h-16" />
-                          <div className="font-bold underline">{posConfig.ketuaPanitia || '................................'}</div>
-                          {(() => {
-                            const ketuaNip =
-                              panitiaList.find((p) => /ketua/i.test(p.jabatanPanitia || ''))?.nip ||
-                              allGurus.find((g) => g.nama.toLowerCase() === (posConfig.ketuaPanitia || '').toLowerCase())?.nip;
-                            return ketuaNip && ketuaNip !== '-' ? <div>NIP. {ketuaNip}</div> : null;
-                          })()}
-                        </div>
-                      </div>
-
-                      <div className="text-center text-[11px] uppercase tracking-wide border-t border-dashed border-gray-400 pt-2">
+                      <div className="text-center text-xs font-semibold uppercase tracking-wide border-t border-black pt-3">
                         {rambuItem.catatanKaki || `Panitia Pelaksana ${posConfig.namaUjian} — ${config.namaSekolah || 'SD Negeri 2 Cempaka'}`}
                       </div>
                     </div>

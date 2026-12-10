@@ -34,8 +34,10 @@ import {
   ReceiptText,
   FileText,
   Plus,
+  Pencil,
   Trash2,
   ExternalLink,
+  X,
 } from 'lucide-react';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -1058,8 +1060,9 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
   const [activeDoc, setActiveDoc] = useState<SpjDocType>('kwitansi');
   const [printBundleMode, setPrintBundleMode] = useState(false);
 
-  // Manual BKU transaction input state inside Import BKU menu
-  const [showManualForm, setShowManualForm] = useState(false);
+  // Manual BKU add / edit modal state (accessible from all menus)
+  const [isManualBkuModalOpen, setIsManualBkuModalOpen] = useState(false);
+  const [editingBkuRow, setEditingBkuRow] = useState<KeuanganState['bku'][0] | null>(null);
   const [manualTgl, setManualTgl] = useState(() => new Date().toISOString().slice(0, 10));
   const [manualNoBukti, setManualNoBukti] = useState('');
   const [manualKodeRek, setManualKodeRek] = useState('');
@@ -1180,17 +1183,64 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
     }
   };
 
-  const handleAddManualBku = (e: React.FormEvent) => {
-    e.preventDefault();
+  const openAddManualBkuModal = () => {
+    setEditingBkuRow(null);
+    setManualTgl(new Date().toISOString().slice(0, 10));
+    setManualNoBukti(`BPU-${String(state.bku.length + 1).padStart(3, '0')}`);
+    setManualKodeRek('');
+    setManualUraian('');
+    setManualPengeluaran('');
+    setIsManualBkuModalOpen(true);
+  };
+
+  const openEditManualBkuModal = (row: KeuanganState['bku'][0]) => {
+    setEditingBkuRow(row);
+    setManualTgl(row.tgl || new Date().toISOString().slice(0, 10));
+    setManualNoBukti(row.noBukti || '');
+    setManualKodeRek(row.kodeRek || '');
+    setManualUraian(row.uraian || '');
+    setManualPengeluaran(String(Math.round(row.pengeluaran || 0)));
+    setIsManualBkuModalOpen(true);
+  };
+
+  const handleSaveManualBku = (keepOpen = false) => {
     const nominal = Math.max(0, Math.round(Number(manualPengeluaran) || 0));
     if (!manualUraian.trim() || nominal <= 0) {
       onToast('Uraian transaksi dan nominal pengeluaran wajib diisi.', true);
       return;
     }
+
+    if (editingBkuRow) {
+      const updatedRow: KeuanganState['bku'][0] = {
+        ...editingBkuRow,
+        tgl: manualTgl || editingBkuRow.tgl || new Date().toISOString().slice(0, 10),
+        noBukti: manualNoBukti.trim() || editingBkuRow.noBukti,
+        uraian: manualUraian.trim(),
+        pengeluaran: nominal,
+        kodeRek: manualKodeRek.trim() || undefined,
+      };
+      const nextBku = state.bku.map((r) => (r.id === editingBkuRow.id ? updatedRow : r));
+      saveState({
+        ...state,
+        bku: nextBku,
+      });
+      setSelectedId(updatedRow.id);
+      setIsManualBkuModalOpen(false);
+      setEditingBkuRow(null);
+      const autoTax = resolveBkuTax(updatedRow, state.edits[updatedRow.id], state.settings);
+      const totalTax = autoTax.ppn + autoTax.pph;
+      onToast(
+        totalTax > 0
+          ? `Transaksi BKU diperbarui (Pajak otomatis: ${formatRupiah(totalTax)}).`
+          : 'Transaksi BKU berhasil diperbarui.'
+      );
+      return;
+    }
+
     const newRow: KeuanganState['bku'][0] = {
       id: `bku-manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       tgl: manualTgl || new Date().toISOString().slice(0, 10),
-      noBukti: manualNoBukti.trim() || `BKU-${String(state.bku.length + 1).padStart(3, '0')}`,
+      noBukti: manualNoBukti.trim() || `BPU-${String(state.bku.length + 1).padStart(3, '0')}`,
       uraian: manualUraian.trim(),
       pengeluaran: nominal,
       kodeRek: manualKodeRek.trim() || undefined,
@@ -1202,18 +1252,23 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
       fileName: state.fileName || 'Input Manual BKU',
     });
     setSelectedId(newRow.id);
-    setManualNoBukti('');
-    setManualKodeRek('');
-    setManualUraian('');
-    setManualPengeluaran('');
-    setShowManualForm(false);
+
     const autoTax = resolveBkuTax(newRow, undefined, state.settings);
     const totalTax = autoTax.ppn + autoTax.pph;
     onToast(
       totalTax > 0
-        ? `Transaksi ditambahkan (Potong pajak otomatis: ${formatRupiah(totalTax)}).`
-        : 'Transaksi BKU ditambahkan (Non-pajak).'
+        ? `Transaksi BKU ditambahkan (Potong pajak otomatis: ${formatRupiah(totalTax)}).`
+        : 'Transaksi BKU manual berhasil ditambahkan.'
     );
+
+    if (keepOpen) {
+      setManualNoBukti(`BPU-${String(nextBku.length + 1).padStart(3, '0')}`);
+      setManualKodeRek('');
+      setManualUraian('');
+      setManualPengeluaran('');
+    } else {
+      setIsManualBkuModalOpen(false);
+    }
   };
 
   const handleDeleteBkuRow = (rowId: string) => {
@@ -1373,27 +1428,37 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
           </p>
         </div>
 
-        {hasData && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] text-[#566A6E]">
-              {state.fileName || 'Data BKU'} &middot; {bku.length} transaksi &middot; {bkuTaxTotals.taxableCount} kena pajak
-            </span>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-[#D3DDD9] text-[#13262A] cursor-pointer hover:bg-gray-50"
-            >
-              Ganti BKU
-            </button>
-            <button
-              type="button"
-              onClick={handleClearData}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-[#D3DDD9] text-rose-700 cursor-pointer hover:bg-rose-50"
-            >
-              {confirmClear ? 'Klik lagi untuk hapus' : 'Hapus'}
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={openAddManualBkuModal}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0B6B58] hover:bg-[#095747] text-white cursor-pointer shadow-xs"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Tambah BKU Manual
+          </button>
+          {hasData && (
+            <>
+              <span className="text-[11px] text-[#566A6E]">
+                {state.fileName || 'Data BKU'} &middot; {bku.length} transaksi &middot; {bkuTaxTotals.taxableCount} kena pajak
+              </span>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-[#D3DDD9] text-[#13262A] cursor-pointer hover:bg-gray-50"
+              >
+                Ganti BKU
+              </button>
+              <button
+                type="button"
+                onClick={handleClearData}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white border border-[#D3DDD9] text-rose-700 cursor-pointer hover:bg-rose-50"
+              >
+                {confirmClear ? 'Klik lagi untuk hapus' : 'Hapus'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Sub-Navigation Menu Bar Inside Laporan Keuangan */}
@@ -1547,7 +1612,7 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowManualForm((v) => !v)}
+                  onClick={openAddManualBkuModal}
                   className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-[#0B6B58] text-[#0B6B58] hover:bg-emerald-50 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1567,76 +1632,11 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
             </div>
           </div>
 
-          {showManualForm && (
-            <form
-              onSubmit={handleAddManualBku}
-              className="bg-white border border-[#D3DDD9] rounded-xl p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end text-xs"
-            >
-              <div>
-                <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Tanggal</label>
-                <input
-                  type="date"
-                  value={manualTgl}
-                  onChange={(e) => setManualTgl(e.target.value)}
-                  className="w-full px-2.5 py-1.5 border border-[#D3DDD9] rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">No. Bukti</label>
-                <input
-                  value={manualNoBukti}
-                  onChange={(e) => setManualNoBukti(e.target.value)}
-                  placeholder="BPU01 / Kwitansi"
-                  className="w-full px-2.5 py-1.5 border border-[#D3DDD9] rounded-lg font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Kode Rekening</label>
-                <input
-                  value={manualKodeRek}
-                  onChange={(e) => setManualKodeRek(e.target.value)}
-                  placeholder="5.1.02.01.0001"
-                  className="w-full px-2.5 py-1.5 border border-[#D3DDD9] rounded-lg font-mono"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Uraian Transaksi</label>
-                <input
-                  value={manualUraian}
-                  onChange={(e) => setManualUraian(e.target.value)}
-                  placeholder="Contoh: Belanja ATK / Honor Pelatih / Konsumsi Rapat..."
-                  className="w-full px-2.5 py-1.5 border border-[#D3DDD9] rounded-lg"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Pengeluaran (Rp)</label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={0}
-                    value={manualPengeluaran}
-                    onChange={(e) => setManualPengeluaran(e.target.value)}
-                    placeholder="2500000"
-                    className="w-full px-2.5 py-1.5 border border-[#D3DDD9] rounded-lg font-mono"
-                    required
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 bg-[#0B6B58] text-white font-semibold rounded-lg hover:bg-[#095747] cursor-pointer whitespace-nowrap"
-                  >
-                    Simpan
-                  </button>
-                </div>
-              </div>
-            </form>
-          )}
-
           {hasData && (
             <div className="bg-white border border-[#D3DDD9] rounded-xl overflow-hidden">
               <div className="px-4 py-3 border-b border-[#D3DDD9] flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-[#13262A]">
-                  Daftar Transaksi BKU Terimport ({filteredBku.length} dari {bku.length} baris)
+                  Daftar Transaksi BKU ({filteredBku.length} dari {bku.length} baris)
                 </div>
                 <div className="relative w-64">
                   <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-[#566A6E]" />
@@ -1710,6 +1710,14 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
                               </button>
                               <button
                                 type="button"
+                                onClick={() => openEditManualBkuModal(r)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#D3DDD9] text-[11px] font-semibold text-[#13262A] hover:bg-gray-50 cursor-pointer"
+                                title="Ubah baris BKU"
+                              >
+                                <Pencil className="w-3 h-3 text-[#0B6B58]" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleDeleteBkuRow(r.id)}
                                 className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
                                   confirmDeleteRowId === r.id
@@ -1734,30 +1742,49 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
         </div>
       )}
 
-      {/* MENU 1: KWITANSI & SPJ BKU - Upload Box if Empty */}
+      {/* MENU 1: KWITANSI & SPJ BKU - Upload Box or Manual Entry if Empty */}
       {activeMenu === 'spj' && !hasData && (
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            handleFileUpload(e.dataTransfer.files?.[0]);
-          }}
-          onClick={() => fileInputRef.current?.click()}
-          className={`border-2 border-dashed rounded-xl p-12 text-center cursor-pointer transition ${
-            isDragging ? 'border-[#0B6B58] bg-[#E8EFEC]' : 'border-[#D3DDD9] bg-white hover:border-[#0B6B58]'
-          }`}
-        >
-          <Upload className="w-10 h-10 mx-auto text-[#0B6B58]" />
-          <h3 className="font-bold text-sm text-[#13262A] mt-2">Import Buku Kas Umum (BKU)</h3>
-          <p className="text-xs text-[#566A6E] mt-1">Klik atau seret file .xlsx / .csv / .pdf ke sini</p>
-          <p className="text-[11px] text-[#566A6E] mt-3">
-            Kolom yang otomatis dibaca: <b>Tanggal</b> &middot; <b>No. Bukti</b> &middot; <b>Uraian</b> &middot; <b>Pengeluaran</b>
-          </p>
+        <div className="space-y-4">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFileUpload(e.dataTransfer.files?.[0]);
+            }}
+            onClick={() => fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-xl p-10 text-center cursor-pointer transition ${
+              isDragging ? 'border-[#0B6B58] bg-[#E8EFEC]' : 'border-[#D3DDD9] bg-white hover:border-[#0B6B58]'
+            }`}
+          >
+            <Upload className="w-10 h-10 mx-auto text-[#0B6B58]" />
+            <h3 className="font-bold text-sm text-[#13262A] mt-2">Import Buku Kas Umum (BKU)</h3>
+            <p className="text-xs text-[#566A6E] mt-1">Klik atau seret file .xlsx / .csv / .pdf ke sini</p>
+            <p className="text-[11px] text-[#566A6E] mt-3">
+              Kolom yang otomatis dibaca: <b>Tanggal</b> &middot; <b>No. Bukti</b> &middot; <b>Uraian</b> &middot; <b>Pengeluaran</b>
+            </p>
+          </div>
+
+          <div className="bg-white border border-[#D3DDD9] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold text-[#13262A]">Belum punya file BKU? Input langsung secara manual</div>
+              <p className="text-[11px] text-[#566A6E] mt-0.5">
+                Tambahkan transaksi pengeluaran BKU satu per satu untuk membuat Kwitansi, Paket SPJ A4, dan Buku Pembantu Pajak otomatis.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddManualBkuModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#0B6B58] hover:bg-[#095747] text-white cursor-pointer shadow-xs"
+            >
+              <Plus className="w-4 h-4" />
+              Tambah BKU Manual
+            </button>
+          </div>
         </div>
       )}
 
@@ -1777,15 +1804,26 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-[11px] font-semibold text-[#566A6E] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isAllChecked}
-                  onChange={toggleSelectAll}
-                  className="accent-[#0B6B58]"
-                />
-                Pilih semua ({filteredBku.length})
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-[#566A6E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isAllChecked}
+                    onChange={toggleSelectAll}
+                    className="accent-[#0B6B58]"
+                  />
+                  Pilih semua ({filteredBku.length})
+                </label>
+                <button
+                  type="button"
+                  onClick={openAddManualBkuModal}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md border border-[#0B6B58]/40 text-[#0B6B58] hover:bg-emerald-50 cursor-pointer"
+                  title="Tambah transaksi BKU secara manual"
+                >
+                  <Plus className="w-3 h-3" />
+                  Tambah
+                </button>
+              </div>
             </div>
 
             <div className="kw-list divide-y divide-gray-100">
@@ -2160,6 +2198,168 @@ export const LaporanKeuangan: React.FC<LaporanKeuanganProps> = ({ role, config, 
           ))}
         </div>,
         document.body
+      )}
+
+      {/* Modal Tambah / Edit Transaksi BKU Manual */}
+      {isManualBkuModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-xl border border-[#D3DDD9] max-w-lg w-full p-5 space-y-4 my-6">
+            <div className="flex items-center justify-between pb-3 border-b border-[#D3DDD9]">
+              <h3 className="text-base font-bold text-[#13262A] font-display flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-[#0B6B58]" />
+                {editingBkuRow ? 'Ubah Transaksi BKU' : 'Tambah Transaksi BKU Manual'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsManualBkuModalOpen(false);
+                  setEditingBkuRow(null);
+                }}
+                className="p-1 text-gray-400 hover:text-gray-700 rounded cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSaveManualBku(false);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Tanggal Transaksi *</label>
+                  <input
+                    type="date"
+                    value={manualTgl}
+                    onChange={(e) => setManualTgl(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">No. Bukti / BPU</label>
+                  <input
+                    value={manualNoBukti}
+                    onChange={(e) => setManualNoBukti(e.target.value)}
+                    placeholder="Contoh: BPU-001 / Kwitansi 01"
+                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Kode Rekening (Opsional)</label>
+                  <input
+                    list="bku-kode-rek-list"
+                    value={manualKodeRek}
+                    onChange={(e) => setManualKodeRek(e.target.value)}
+                    placeholder="5.1.02.01.0001"
+                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-mono"
+                  />
+                  <datalist id="bku-kode-rek-list">
+                    <option value="5.1.02.01.0001">Belanja Bahan / ATK &amp; Perlengkapan</option>
+                    <option value="5.1.02.01.0003">Belanja Makanan &amp; Minuman Rapat/Kegiatan</option>
+                    <option value="5.1.02.02.0001">Belanja Jasa Tenaga Pendidik / Honorarium</option>
+                    <option value="5.1.02.02.0004">Belanja Jasa Kantor / Langganan Daya</option>
+                    <option value="5.1.02.03.0002">Belanja Pemeliharaan Gedung &amp; Sarpras</option>
+                    <option value="5.2.02.01.0001">Belanja Modal Peralatan &amp; Mesin</option>
+                    <option value="5.2.05.01.0001">Belanja Modal Buku / Perpustakaan</option>
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Pengeluaran / Bruto (Rp) *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={manualPengeluaran}
+                    onChange={(e) => setManualPengeluaran(e.target.value)}
+                    placeholder="Contoh: 2500000"
+                    required
+                    className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg font-mono font-bold text-[#0B6B58]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-[#566A6E] mb-1">Uraian Transaksi BKU *</label>
+                <textarea
+                  value={manualUraian}
+                  onChange={(e) => setManualUraian(e.target.value)}
+                  rows={2}
+                  required
+                  placeholder="Contoh: Pembelian ATK & Kertas HVS / Pembayaran Honor Pelatih Ekstrakurikuler Pramuka..."
+                  className="w-full px-3 py-2 border border-[#D3DDD9] rounded-lg"
+                />
+              </div>
+
+              {manualUraian.trim() && Number(manualPengeluaran) > 0 && (() => {
+                const previewRow: KeuanganState['bku'][0] = {
+                  id: editingBkuRow?.id || 'preview',
+                  tgl: manualTgl,
+                  noBukti: manualNoBukti,
+                  uraian: manualUraian.trim(),
+                  pengeluaran: Math.round(Number(manualPengeluaran) || 0),
+                  kodeRek: manualKodeRek.trim() || undefined,
+                };
+                const spjPrev = computeSpjValues(previewRow, bku.length, undefined, state.settings, config);
+                const taxPrev = resolveBkuTax(previewRow, undefined, state.settings);
+                const taxTotal = taxPrev.ppn + taxPrev.pph;
+                return (
+                  <div className="p-3 rounded-xl bg-[#F4F8F6] border border-[#D3DDD9] space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-[#566A6E]">Nominal Bruto:</span>
+                      <span className="font-mono font-bold text-[#13262A]">{formatRupiah(previewRow.pengeluaran)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#566A6E]">Kategori SPJ Otomatis:</span>
+                      <span className="font-semibold text-[#0B6B58]">
+                        {spjPrev.kategori === 'honor' ? 'Honorarium / Jasa' : 'Belanja Barang / Jasa'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-[#566A6E]">Potongan Pajak Otomatis:</span>
+                      <span className={`font-mono font-semibold ${taxTotal > 0 ? 'text-amber-800' : 'text-[#566A6E]'}`}>
+                        {taxTotal > 0 ? `${formatRupiah(taxTotal)} (${taxPrev.skemaLabel})` : 'Bebas / Non-Pajak'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-[#D3DDD9]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsManualBkuModalOpen(false);
+                    setEditingBkuRow(null);
+                  }}
+                  className="px-4 py-2 border border-[#D3DDD9] text-[#566A6E] rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                {!editingBkuRow && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveManualBku(true)}
+                    className="px-3.5 py-2 border border-[#0B6B58] text-[#0B6B58] hover:bg-emerald-50 font-semibold rounded-lg cursor-pointer"
+                  >
+                    Simpan &amp; Tambah Lagi
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-[#0B6B58] hover:bg-[#095747] text-white font-semibold rounded-lg cursor-pointer shadow-xs"
+                >
+                  {editingBkuRow ? 'Simpan Perubahan' : 'Simpan Transaksi BKU'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
